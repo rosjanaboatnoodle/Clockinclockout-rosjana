@@ -3742,12 +3742,9 @@ Deno.serve(async (req) => {
       ? Object.fromEntries(new URL(req.url).searchParams)
       : await req.json();
     // who is calling, from the request itself (never trusted from the body)
-    params._ip = (req.headers.get("x-forwarded-for") ?? "").split(",")[0].trim() || (req.headers.get("x-real-ip") ?? "");
-    // ตรวจความปลอดภัยชั่วคราว: ดูว่าหัว IP ไหนที่ผู้ส่งปลอมได้ (ไม่อ่าน/เขียนข้อมูลร้าน) · ลบออกหลังทดสอบเสร็จ
-    if (params.action === "ip_debug") {
-      const h = (k: string) => req.headers.get(k) ?? null;
-      return json({ ok: true, used: params._ip, xff: h("x-forwarded-for"), real: h("x-real-ip"), cf: h("cf-connecting-ip"), envoy: h("x-envoy-external-address"), fwd: h("forwarded"), via: h("via") });
-    }
+    // IP ผู้เรียก: ใช้ cf-connecting-ip ที่ Cloudflare (หน้าด่านของ Supabase) ใส่ให้เองและเขียนทับค่าที่ผู้ส่งปลอมมา
+    // ถ้าไม่มีค่อยใช้ X-Forwarded-For (ผู้ส่งแนบมาเองได้ จึงใช้เป็นทางสำรองเท่านั้น)
+    params._ip = (req.headers.get("cf-connecting-ip") ?? "").trim() || (req.headers.get("x-forwarded-for") ?? "").split(",")[0].trim() || (req.headers.get("x-real-ip") ?? "");
     params._ua = (req.headers.get("user-agent") ?? "").slice(0, 200);
     params._origin = (req.headers.get("origin") ?? "").slice(0, 200);
     const action = String(params.action ?? "");
