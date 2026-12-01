@@ -369,6 +369,7 @@
 
     <div class="card hidden" data-panel="eval" data-evon="1">
       <div id="evKudos"></div>
+      <div class="row" id="evNav" style="align-items:center;"></div>
       <div class="chips evPeople" id="evPeople"></div>
       <div id="evPerson"></div>
     </div>
@@ -835,6 +836,7 @@
   // ---------- ประเมิน (ทีละคน) ----------
   let evCfg = null, evLevelsTh = ["ดีมาก", "ดี", "พอใช้", "ต้องปรับปรุง"], evNotesAll = [], evPeople = [], evPick = null;
   const evDraft = {}; // ที่เลือกไว้แต่ยังไม่บันทึก ต่อคน (กด 👍/👎 แล้วหน้าโหลดใหม่ จะได้ไม่หาย)
+  let evDate = ""; // "" = รอบปัจจุบัน · วันที่ในรอบที่ย้อนไปดู (ประเมินย้อนหลัง)
   const evOnCrits = () => (evCfg ? evCfg.criteria.filter(c => c.on) : []);
   const evShortDate = d => { try{ return new Date(d + "T00:00:00").toLocaleDateString("th-TH", { day: "numeric", month: "short" }); } catch(e){ return d; } };
 
@@ -890,18 +892,45 @@
   }
 
   async function loadEvalMonth(){
-    const j = await api({ action: "eval_month", admin_pin: adminPin, branch_id: branchId });
+    const j = await api({ action: "eval_month", admin_pin: adminPin, branch_id: branchId, date: evDate || undefined });
     if (!j || !j.ok){ $("evPerson").innerHTML = ""; $("evPerson").appendChild(el("div", "status", errText(j))); return; }
     evCfg = j.eval; evPeople = j.people;
     if (!evPeople.some(p => p.staff_id === evPick)) evPick = evPeople.length ? evPeople[0].staff_id : null;
-    renderEvPeople(); renderEvPerson();
+    renderEvNav(); renderEvPeople(); renderEvPerson();
+  }
+
+  // เลื่อนรอบ: ย้อนไปประเมินเดือนก่อนๆ ได้ (ตามรอบเงินของคนที่เลือกอยู่)
+  function evAddDays(iso, n){ const d = new Date(iso + "T00:00:00Z"); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); }
+  function evToday(){ return new Date(Date.now() + 7 * 3600000).toISOString().slice(0, 10); }
+  function renderEvNav(){
+    const box = $("evNav"); box.innerHTML = "";
+    const p = evPeople.find(x => x.staff_id === evPick) || evPeople[0];
+    if (!p) return;
+    if (evDate && p.period.start <= evToday() && evToday() <= p.period.end) evDate = ""; // เลื่อนกลับมาถึงรอบปัจจุบันแล้ว
+    const prev = el("button", "btn", "◀ รอบก่อน");
+    prev.onclick = () => evGo(evAddDays(p.period.start, -1));
+    const label = el("b", "", (evDate ? "ย้อนหลัง: " : "รอบนี้: ") + evShortDate(p.period.start) + " – " + evShortDate(p.period.end));
+    label.style.margin = "0 6px";
+    box.append(prev, label);
+    if (evDate){
+      const next = el("button", "btn", "รอบถัดไป ▶");
+      next.onclick = () => evGo(evAddDays(p.period.end, 1));
+      const now = el("button", "btn dark", "กลับรอบนี้");
+      now.onclick = () => evGo("");
+      box.append(next, now);
+    }
+  }
+  function evGo(date){
+    evDate = date;
+    Object.keys(evDraft).forEach(k => delete evDraft[k]); // ที่ค้างไว้เป็นของรอบเดิม
+    loadEvalMonth();
   }
 
   function renderEvPeople(){
     const box = $("evPeople"); box.innerHTML = "";
     evPeople.forEach(p => {
       const c = el("button", "chip" + (p.staff_id === evPick ? " on" : ""), p.label + (p.locked ? " 🔒" : p.saved ? " ✅" : ""));
-      c.onclick = () => { evPick = p.staff_id; renderEvPeople(); renderEvPerson(); };
+      c.onclick = () => { evPick = p.staff_id; renderEvNav(); renderEvPeople(); renderEvPerson(); };
       box.appendChild(c);
     });
   }
@@ -1049,7 +1078,9 @@
 
   async function evTap(staffId, crit, sign){
     const d = evDraft[staffId] || (evDraft[staffId] = { picked: {} });
-    const j = await api({ action: "eval_note", admin_pin: adminPin, branch_id: branchId, staff_id: staffId, crit, sign, note: (d.note || "").trim() });
+    const pp = evPeople.find(x => x.staff_id === staffId);
+    const date = evDate && pp ? (pp.period.end < evToday() ? pp.period.end : evToday()) : undefined; // ย้อนหลัง: บันทึกไว้ในรอบนั้น
+    const j = await api({ action: "eval_note", admin_pin: adminPin, branch_id: branchId, staff_id: staffId, crit, sign, note: (d.note || "").trim(), date });
     if (!j || !j.ok){ alert(errText(j)); return; }
     d.note = "";
     delete d.picked[crit]; // คะแนนข้อนี้กลับไปใช้ที่ระบบแนะนำใหม่
